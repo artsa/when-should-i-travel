@@ -1,0 +1,13 @@
+{
+  "app": "node bin/app.ts",
+  "watch": {
+    "include": ["**"],
+    "exclude": ["cdk.out", "node_modules", "**/*.test.ts"]
+  },
+  "context": {
+    "appDomain": "when-should-i-travel.ajama.io",
+    "budgetMonthlyLimitUsd": 5,
+    "budgetAlertEmail": "alerts@ajama.io",
+    "enableGoogleIdp": false
+  }
+}

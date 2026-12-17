@@ -1,0 +1,57 @@
+name: CD — Deploy to AWS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      diff_only:
+        description: "Preview CDK diff without deploying"
+        type: boolean
+        default: false
+
+# Never cancel an in-progress CloudFormation deployment
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  # Fast-fail gate: reuse the full validation & test workflow before touching AWS
+  validate:
+    name: Validate & Test
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy CDK Stacks (eu-north-1)
+    needs: [validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build all packages
+        run: pnpm run build
+
+      - name: Preview CDK diff
+        run: pnpm run cdk:diff
+
+      - name: Deploy CDK stacks
+        if: ${{ !inputs.diff_only }}
+        run: pnpm run cdk:deploy

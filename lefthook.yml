@@ -1,0 +1,29 @@
+# Lefthook git hooks (installed automatically via `pnpm install` -> `prepare`)
+# Docs: https://lefthook.dev/
+
+pre-commit:
+  parallel: true
+  commands:
+    biome-format-and-lint:
+      glob: "*.{js,ts,cjs,mjs,d.cts,d.mts,jsx,tsx,json,jsonc,css}"
+      run: pnpm exec biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    gitleaks-staged:
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks protect --staged --redact --config .gitleaks.toml
+        else
+          echo "⚠ gitleaks not installed locally (install via 'brew install gitleaks'); CI will still enforce secret scanning."
+        fi
+
+pre-push:
+  parallel: true
+  commands:
+    biome-verify:
+      glob: "*.{js,ts,cjs,mjs,d.cts,d.mts,jsx,tsx,json,jsonc,css}"
+      run: pnpm exec biome check --no-errors-on-unmatched --files-ignore-unknown=true {push_files}
+    gitleaks-push:
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks detect --source . --no-git --redact --config .gitleaks.toml
+        fi

@@ -1,0 +1,133 @@
+name: CI — Validate & Test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Stage 1a (Fastest — ~15s): Lint, formatting, and import sorting via Biome
+  lint-and-format:
+    name: Lint & Format (Biome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Run Biome CI checks
+        run: pnpm run ci:biome
+
+  # Stage 1b (Fastest — ~15s, parallel with Biome): Secret scanning & vulnerability audit
+  security:
+    name: Secrets (Gitleaks) & Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan for leaked secrets (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+      - uses: ./.github/actions/setup-workspace
+      - name: Dependency vulnerability audit (high+)
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            pnpm run audit
+          else
+            echo "Skipping pnpm audit until pnpm-lock.yaml is generated."
+          fi
+
+  # Stage 2 (Fast-fail after Stage 1): TypeScript 7 typecheck & Knip dead-code check
+  static-analysis:
+    name: Typecheck (TS 7) & Dead Code (Knip)
+    needs: [lint-and-format, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Type-check workspace (TypeScript 7)
+        run: pnpm run typecheck
+      - name: Detect dead code & unused dependencies (Knip)
+        run: pnpm run deadcode
+
+  # Stage 3a (Fast-fail after static analysis): Vitest unit/component/infra (incl. cdk-nag) tests
+  test:
+    name: Test (Vitest + cdk-nag)
+    needs: [static-analysis]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Run test suite with fast-fail (--bail=1)
+        run: pnpm exec vitest run --bail=1 --coverage
+      - name: Upload coverage summary
+        if: always() && hashFiles('coverage/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
+
+  # Stage 3b (Parallel with test): Build bundles & synthesize AWS CDK (with cdk-nag)
+  build-and-synth:
+    name: Build & CDK Synth
+    needs: [static-analysis]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Build all packages
+        run: pnpm run build
+      - name: Synthesize AWS CDK stacks
+        run: pnpm run cdk:synth
+
+  # Stage 4 (Runs after build succeeds): Safari/WebKit E2E smoke tests (MacBook, iPad, iPhone)
+  e2e-webkit:
+    name: E2E Smoke (Playwright WebKit)
+    needs: [build-and-synth]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Check if E2E tests exist
+        id: check-e2e
+        run: |
+          if [ -d e2e ] && [ -n "$(find e2e -name '*.spec.ts' -print -quit)" ]; then
+            echo "has_e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install Playwright WebKit browser
+        if: steps.check-e2e.outputs.has_e2e == 'true'
+        run: pnpm exec playwright install --with-deps webkit
+      - name: Build frontend for WebKit smoke tests (mock mode)
+        if: steps.check-e2e.outputs.has_e2e == 'true'
+        env:
+          VITE_USE_MOCK_DATA: "true"
+        run: pnpm --filter @when-should-i-travel/frontend run build
+      - name: Run Playwright WebKit E2E tests
+        if: steps.check-e2e.outputs.has_e2e == 'true'
+        run: pnpm run test:e2e
+      - name: Upload Playwright report on failure
+        if: failure() && hashFiles('playwright-report/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-webkit-report
+          path: playwright-report/
+          retention-days: 7

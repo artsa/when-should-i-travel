@@ -1,0 +1,17 @@
+{
+  "name": "Milloin liikkeelle — When Should I Travel?",
+  "short_name": "Milloin liikkeelle",
+  "description": "Nordic winter-aware trip safety planner for Finland using FMI, Fintraffic Digitraffic, and natural lighting.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F4F3",
+  "theme_color": "#3C4044",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

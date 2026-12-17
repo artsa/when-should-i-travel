@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>Milloin liikkeelle</title>
+  <rect width="128" height="128" rx="28" fill="#3C4044" />
+  <circle cx="64" cy="46" r="22" fill="#FD7B41" />
+  <path d="M26 78 C48 68, 80 68, 102 78 L112 106 L16 106 Z" fill="#EDBF9B" opacity="0.22" />
+  <path d="M56 106 L61 68 L67 68 L72 106 Z" fill="#DDDCDB" />
+  <rect x="62.5" y="74" width="3" height="9" rx="1.5" fill="#3C4044" />
+  <rect x="62.5" y="88" width="3" height="10" rx="1.5" fill="#3C4044" />
+</svg>

@@ -1,0 +1,43 @@
+{
+  "name": "when-should-i-travel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=26.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "prepare": "lefthook install",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "ci:biome": "biome ci .",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "deadcode": "knip",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "audit": "pnpm audit --audit-level=high",
+    "secrets:scan": "gitleaks detect --source . --redact --config .gitleaks.toml",
+    "build": "pnpm -r --if-present run build",
+    "cdk:synth": "pnpm --filter @when-should-i-travel/infra --if-present run synth",
+    "cdk:diff": "pnpm --filter @when-should-i-travel/infra --if-present run diff",
+    "cdk:deploy": "pnpm --filter @when-should-i-travel/infra --if-present run deploy",
+    "admin:users": "pnpm --filter @when-should-i-travel/backend exec node scripts/manage-users.ts",
+    "validate": "pnpm run ci:biome && pnpm run typecheck && pnpm run deadcode && pnpm run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@playwright/test": "^1.66.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "happy-dom": "^21.0.4",
+    "knip": "^6.56.2",
+    "lefthook": "^2.3.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
