@@ -14,6 +14,7 @@
  *   COGNITO_USER_POOL_ID (optional for invite; recommended for disable/enable to revoke Cognito tokens)
  */
 import {
+  AdminCreateUserCommand,
   AdminDisableUserCommand,
   AdminEnableUserCommand,
   AdminUserGlobalSignOutCommand,
@@ -48,7 +49,7 @@ async function findCognitoUsernamesByEmail(email: string): Promise<string[]> {
     .filter((name): name is string => Boolean(name));
 }
 
-async function inviteUser(email: string): Promise<void> {
+async function inviteUser(email: string, sendTempPassword: boolean): Promise<void> {
   const normalized = email.trim().toLowerCase();
   await doc.send(
     new PutCommand({
@@ -63,8 +64,33 @@ async function inviteUser(email: string): Promise<void> {
       },
     }),
   );
+
+  if (sendTempPassword) {
+    if (!userPoolId) {
+      throw new Error('COGNITO_USER_POOL_ID must be set when using --send-temp-password.');
+    }
+    const existing = await findCognitoUsernamesByEmail(normalized);
+    if (existing.length === 0) {
+      await cognito.send(
+        new AdminCreateUserCommand({
+          UserPoolId: userPoolId,
+          Username: normalized,
+          DesiredDeliveryMediums: ['EMAIL'],
+          UserAttributes: [
+            { Name: 'email', Value: normalized },
+            { Name: 'email_verified', Value: 'true' },
+          ],
+        }),
+      );
+      console.info(`Created Cognito user for ${normalized} and emailed a temporary password.`);
+    } else {
+      console.info(`Cognito user already exists for ${normalized}; skipping AdminCreateUser.`);
+    }
+    return;
+  }
+
   console.info(
-    `Invited ${normalized} (status: PENDING). They can now sign in with Google or Cognito.`,
+    `Invited ${normalized} (status: PENDING). They can now sign in with Google (if enabled) or click "First time? Create password (invited)" on the login screen.`,
   );
 }
 
@@ -144,7 +170,7 @@ async function listUsers(): Promise<void> {
 const [, , command, emailArg, ...rest] = process.argv;
 
 if (command === 'invite' && emailArg) {
-  await inviteUser(emailArg);
+  await inviteUser(emailArg, rest.includes('--send-temp-password'));
 } else if (command === 'disable' && emailArg) {
   const reasonIdx = rest.indexOf('--reason');
   const reason =
@@ -156,7 +182,7 @@ if (command === 'invite' && emailArg) {
   await listUsers();
 } else {
   console.error(
-    'Usage: node scripts/manage-users.ts <invite|disable|enable|list> [email] [--reason "..."]',
+    'Usage: node scripts/manage-users.ts <invite|disable|enable|list> [email] [--send-temp-password] [--reason "..."]',
   );
   process.exit(1);
 }

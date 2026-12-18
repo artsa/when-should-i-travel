@@ -15,6 +15,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as cr from 'aws-cdk-lib/custom-resources';
 import type { Construct } from 'constructs';
 
 export interface AppStackProps extends cdk.StackProps {
@@ -87,9 +88,11 @@ export class AppStack extends cdk.Stack {
     this.table.grantReadWriteData(preSignUpFn);
 
     // 3. Invite-only Amazon Cognito User Pool (10,000 free MAUs/mo for direct + Google social IdP)
+    // selfSignUpEnabled is true so invited users can set their own password on first visit;
+    // the PreSignUp Lambda rejects any email not present (or marked DISABLED) in DynamoDB.
     this.userPool = new cognito.UserPool(this, 'UserPool', {
       userPoolName: 'when-should-i-travel-users',
-      selfSignUpEnabled: false,
+      selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
       passwordPolicy: {
@@ -127,16 +130,49 @@ export class AppStack extends cdk.Stack {
       cognito.UserPoolClientIdentityProvider.COGNITO,
     ];
 
+    let googleProvider: cognito.UserPoolIdentityProviderGoogle | undefined;
     if (props.enableGoogleIdp) {
       const googleClientId = ssm.StringParameter.valueForStringParameter(
         this,
         '/when-should-i-travel/google-oauth-client-id',
       );
-      const googleClientSecret = cdk.SecretValue.ssmSecure(
-        '/when-should-i-travel/google-oauth-client-secret',
+
+      // CloudFormation does not support `{{resolve:ssm-secure:...}}` inside
+      // AWS::Cognito::UserPoolIdentityProvider (fails with E1027). Reading the
+      // $0 SSM SecureString via a scoped deploy-time AwsCustomResource keeps the
+      // secret out of templates/git while avoiding AWS Secrets Manager fees.
+      const googleSecretArn = cdk.Arn.format(
+        {
+          service: 'ssm',
+          resource: 'parameter',
+          resourceName: 'when-should-i-travel/google-oauth-client-secret',
+        },
+        this,
+      );
+      const googleSecretLookup = new cr.AwsCustomResource(this, 'GoogleSecretLookup', {
+        installLatestAwsSdk: false,
+        onUpdate: {
+          service: 'SSM',
+          action: 'getParameter',
+          parameters: {
+            Name: '/when-should-i-travel/google-oauth-client-secret',
+            WithDecryption: true,
+          },
+          physicalResourceId: cr.PhysicalResourceId.of('GoogleOAuthClientSecretLookup'),
+        },
+        policy: cr.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({
+            actions: ['ssm:GetParameter'],
+            resources: [googleSecretArn],
+          }),
+        ]),
+      });
+
+      const googleClientSecret = cdk.SecretValue.unsafePlainText(
+        googleSecretLookup.getResponseField('Parameter.Value'),
       );
 
-      const googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleIdp', {
+      googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleIdp', {
         userPool: this.userPool,
         clientId: googleClientId,
         clientSecretValue: googleClientSecret,
@@ -148,7 +184,6 @@ export class AppStack extends cdk.Stack {
         },
       });
       supportedProviders.push(cognito.UserPoolClientIdentityProvider.GOOGLE);
-      this.node.addDependency(googleProvider);
     }
 
     const userPoolClient = this.userPool.addClient('WebClient', {
@@ -165,6 +200,41 @@ export class AppStack extends cdk.Stack {
       supportedIdentityProviders: supportedProviders,
       preventUserExistenceErrors: true,
     });
+
+    if (googleProvider) {
+      userPoolClient.node.addDependency(googleProvider);
+    }
+
+    // Calcite-themed Cognito Hosted UI (strictly using AWS Cognito's allowlisted CSS classes/properties)
+    const calciteHostedUiCss = [
+      '.banner-customizable { padding: 20px 0px 20px 0px; background-color: #3C4044; }',
+      '.background-customizable { background-color: #F4F3F2; }',
+      '.label-customizable { color: #3C4044; font-weight: 600; }',
+      '.textDescription-customizable { padding-top: 8px; padding-bottom: 8px; display: block; font-size: 14px; color: #3C4044; }',
+      '.idpDescription-customizable { padding-top: 8px; padding-bottom: 8px; display: block; font-size: 14px; color: #3C4044; }',
+      '.inputField-customizable { width: 100%; height: 40px; color: #1E2023; background-color: #FFFFFF; border: 1px solid #C8C6C4; }',
+      '.inputField-customizable:focus { border-color: #FD7B41; }',
+      '.submitButton-customizable { font-size: 15px; font-weight: bold; margin: 16px 0px 10px 0px; width: 100%; height: 42px; color: #1E2023; background-color: #FD7B41; }',
+      '.submitButton-customizable:hover { color: #1E2023; background-color: #E6642B; }',
+      '.idpButton-customizable { height: 42px; width: 100%; text-align: center; margin-bottom: 12px; color: #1E2023; background-color: #EDBF9B; border-color: #D8A47B; }',
+      '.idpButton-customizable:hover { color: #1E2023; background-color: #E3AC80; }',
+      '.socialButton-customizable { height: 42px; text-align: center; width: 100%; margin-bottom: 12px; }',
+      '.errorMessage-customizable { margin: 10px 0px 10px 0px; padding: 10px; font-size: 13px; width: 100%; background: #FFF5F5; border: 1px solid #E03131; color: #C92A2A; box-sizing: border-box; }',
+      '.legalText-customizable { color: #5C6268; font-size: 12px; }',
+      '.passwordCheck-valid-customizable { color: #2E7D32; }',
+      '.passwordCheck-notValid-customizable { color: #C92A2A; }',
+    ].join('\n');
+
+    const hostedUiBranding = new cognito.CfnUserPoolUICustomizationAttachment(
+      this,
+      'CalciteHostedUiBranding',
+      {
+        userPoolId: this.userPool.userPoolId,
+        clientId: userPoolClient.userPoolClientId,
+        css: calciteHostedUiCss,
+      },
+    );
+    hostedUiBranding.node.addDependency(userPoolDomain);
 
     // 4. Backend Lambdas (Node.js 26, ARM64, 7-day logs, tight timeouts)
     const commonEnv = {
@@ -355,6 +425,7 @@ export class AppStack extends cdk.Stack {
       cognitoUserPoolId: this.userPool.userPoolId,
       cognitoClientId: userPoolClient.userPoolClientId,
       cognitoDomain: cognitoDomainHost,
+      googleIdpEnabled: Boolean(props.enableGoogleIdp),
       mapboxPublicToken: props.mapboxPublicToken ?? '',
       useMockData: false,
     });
@@ -447,6 +518,7 @@ export class AppStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
     new cdk.CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId });
     new cdk.CfnOutput(this, 'CognitoDomain', { value: cognitoDomainHost });
+    new cdk.CfnOutput(this, 'GoogleIdpEnabled', { value: String(Boolean(props.enableGoogleIdp)) });
     new cdk.CfnOutput(this, 'HttpApiUrl', { value: this.httpApi.apiEndpoint });
   }
 }

@@ -61,6 +61,7 @@ import {
   clearStoredSession,
   createDemoSession,
   handleOAuthCallbackIfPresent,
+  isGoogleIdpEnabled,
   isMockModeEnabled,
   loadStoredSession,
   startCognitoLogin,
@@ -112,6 +113,7 @@ export function App() {
   const [mapCameraModal, setMapCameraModal] = useState<CameraSnapshot | null>(null);
 
   const mockAllowed = isMockModeEnabled();
+  const googleIdpEnabled = isGoogleIdpEnabled();
   const t = useMemo(() => getTranslations(prefs.language), [prefs.language]);
   const api = useMemo(() => (session ? new ApiClient(session) : null), [session]);
 
@@ -255,28 +257,62 @@ export function App() {
               </Alert>
             )}
 
-            <Button
-              fullWidth
-              size="md"
-              color="calciteEmber"
-              c="#1E2023"
-              onClick={() => {
-                if (mockAllowed) {
-                  setSession(createDemoSession());
-                } else {
-                  void startCognitoLogin('Google').catch((err: unknown) =>
-                    setAuthError(err instanceof Error ? err.message : 'Sign-in failed'),
-                  );
-                }
-              }}
-            >
-              {mockAllowed ? t.signInDemo : t.signInWithGoogle}
-            </Button>
-
-            {!mockAllowed && (
-              <Button fullWidth variant="subtle" size="sm" onClick={() => void startCognitoLogin()}>
-                Email / Cognito
+            {mockAllowed ? (
+              <Button
+                fullWidth
+                size="md"
+                color="calciteEmber"
+                c="#1E2023"
+                onClick={() => setSession(createDemoSession())}
+              >
+                {t.signInDemo}
               </Button>
+            ) : (
+              <Stack w="100%" gap="xs">
+                {googleIdpEnabled && (
+                  <Button
+                    fullWidth
+                    size="md"
+                    color="calciteEmber"
+                    c="#1E2023"
+                    onClick={() => {
+                      void startCognitoLogin({ provider: 'Google' }).catch((err: unknown) =>
+                        setAuthError(err instanceof Error ? err.message : 'Sign-in failed'),
+                      );
+                    }}
+                  >
+                    {t.signInWithGoogle}
+                  </Button>
+                )}
+
+                <Button
+                  fullWidth
+                  size={googleIdpEnabled ? 'sm' : 'md'}
+                  variant={googleIdpEnabled ? 'light' : 'filled'}
+                  color="calciteEmber"
+                  c={googleIdpEnabled ? undefined : '#1E2023'}
+                  onClick={() => {
+                    void startCognitoLogin({ flow: 'login' }).catch((err: unknown) =>
+                      setAuthError(err instanceof Error ? err.message : 'Sign-in failed'),
+                    );
+                  }}
+                >
+                  {t.signInWithEmail}
+                </Button>
+
+                <Button
+                  fullWidth
+                  variant="subtle"
+                  size="sm"
+                  onClick={() => {
+                    void startCognitoLogin({ flow: 'signup' }).catch((err: unknown) =>
+                      setAuthError(err instanceof Error ? err.message : 'Sign-up failed'),
+                    );
+                  }}
+                >
+                  {t.signUpWithEmail}
+                </Button>
+              </Stack>
             )}
 
             <SegmentedControl

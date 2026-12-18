@@ -65,6 +65,16 @@ describe('AWS CDK serverless stacks', () => {
       AuthorizationType: 'JWT',
     });
 
+    // Cognito User Pool enables invite-gated self-sign-up + Calcite Hosted UI CSS branding
+    template.hasResourceProperties('AWS::Cognito::UserPool', {
+      AdminCreateUserConfig: {
+        AllowAdminCreateUserOnly: false,
+      },
+    });
+    template.hasResourceProperties('AWS::Cognito::UserPoolUICustomizationAttachment', {
+      CSS: Match.stringLikeRegexp('#FD7B41'),
+    });
+
     // Strict cost-protection throttling on HTTP API $default stage
     template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       DefaultRouteSettings: {
@@ -74,6 +84,30 @@ describe('AWS CDK serverless stacks', () => {
     });
 
     // Verify cdk-nag v3 AwsSolutionsChecks produces zero unacknowledged errors
+    const report = new AwsSolutionsChecks(stack, { verbose: true }).validateScope(stack);
+    const errors = report.violations.filter((v) => v.severity === 'error');
+    expect(errors).toEqual([]);
+  });
+
+  it('attaches Google IdP to Cognito WebClient with explicit dependency when enableGoogleIdp is true', () => {
+    const app = new cdk.App();
+    const stack = new AppStack(app, 'TestGoogleIdpAppStack', {
+      env: { account: '111111111111', region: 'eu-north-1' },
+      domainName: 'when-should-i-travel.ajama.io',
+      enableGoogleIdp: true,
+      backendDistPath: '/nonexistent-inline-fallback',
+      frontendDistPath: '/nonexistent-frontend-fallback',
+    });
+
+    const template = Template.fromStack(stack);
+    template.hasResourceProperties('AWS::Cognito::UserPoolIdentityProvider', {
+      ProviderName: 'Google',
+      ProviderType: 'Google',
+    });
+    template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
+      SupportedIdentityProviders: ['COGNITO', 'Google'],
+    });
+
     const report = new AwsSolutionsChecks(stack, { verbose: true }).validateScope(stack);
     const errors = report.violations.filter((v) => v.severity === 'error');
     expect(errors).toEqual([]);

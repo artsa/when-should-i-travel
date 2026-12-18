@@ -13,10 +13,21 @@ export function isMockModeEnabled(): boolean {
   return getRuntimeConfig().useMockData;
 }
 
+export function isGoogleIdpEnabled(): boolean {
+  return getRuntimeConfig().googleIdpEnabled;
+}
+
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = '';
   for (const b of bytes) binary += String.fromCharCode(b);
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> {
+  const segment = token.split('.')[1] ?? '';
+  const base64 = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  return JSON.parse(atob(padded)) as Record<string, unknown>;
 }
 
 async function generatePkcePair(): Promise<{ verifier: string; challenge: string }> {
@@ -56,11 +67,16 @@ export function createDemoSession(): AuthSession {
   return session;
 }
 
+export interface CognitoLoginOptions {
+  provider?: 'Google';
+  flow?: 'login' | 'signup';
+}
+
 /**
  * Initiates Cognito Hosted UI OAuth2 Authorization Code + PKCE flow
- * (optionally jumping directly into Google Sign-In).
+ * (optionally jumping directly into Google Sign-In or invited first-time password creation).
  */
-export async function startCognitoLogin(provider?: 'Google'): Promise<void> {
+export async function startCognitoLogin(options: CognitoLoginOptions = {}): Promise<void> {
   const { cognitoDomain: domain, cognitoClientId: clientId } = getRuntimeConfig();
   if (!domain || !clientId) {
     throw new Error('Cognito environment variables are not configured.');
@@ -78,11 +94,12 @@ export async function startCognitoLogin(provider?: 'Google'): Promise<void> {
     code_challenge_method: 'S256',
     code_challenge: challenge,
   });
-  if (provider) {
-    params.set('identity_provider', provider);
+  if (options.provider) {
+    params.set('identity_provider', options.provider);
   }
 
-  window.location.assign(`https://${domain}/oauth2/authorize?${params.toString()}`);
+  const endpoint = options.flow === 'signup' && !options.provider ? 'signup' : 'oauth2/authorize';
+  window.location.assign(`https://${domain}/${endpoint}?${params.toString()}`);
 }
 
 /**
@@ -137,15 +154,19 @@ export async function handleOAuthCallbackIfPresent(): Promise<{
   let email = 'invited@ajama.io';
   if (tokens.id_token) {
     try {
-      const payload = JSON.parse(atob(tokens.id_token.split('.')[1] ?? '')) as { email?: string };
-      if (payload.email) email = payload.email;
+      const payload = decodeJwtPayload(tokens.id_token);
+      if (typeof payload.email === 'string' && payload.email) {
+        email = payload.email;
+      }
     } catch {
       // Fallback email
     }
   }
 
+  // Send Cognito id_token when available so API Gateway's JWT authorizer forwards
+  // both `sub` and `email` claims (enabling immediate DynamoDB user-disable checks).
   const session: AuthSession = {
-    accessToken: tokens.access_token,
+    accessToken: tokens.id_token ?? tokens.access_token,
     email,
     isMock: false,
   };

@@ -3,6 +3,7 @@ export interface RuntimeAppConfig {
   cognitoUserPoolId: string;
   cognitoClientId: string;
   cognitoDomain: string;
+  googleIdpEnabled: boolean;
   mapboxPublicToken: string;
   useMockData: boolean;
 }
@@ -19,6 +20,7 @@ function buildFallbackFromViteEnv(): RuntimeAppConfig {
     cognitoUserPoolId: (import.meta.env.VITE_COGNITO_USER_POOL_ID as string | undefined) ?? '',
     cognitoClientId,
     cognitoDomain: (import.meta.env.VITE_COGNITO_DOMAIN as string | undefined) ?? '',
+    googleIdpEnabled: (import.meta.env.VITE_ENABLE_GOOGLE_IDP as string | undefined) === 'true',
     mapboxPublicToken: (import.meta.env.VITE_MAPBOX_PUBLIC_TOKEN as string | undefined) ?? '',
     useMockData,
   };
@@ -53,6 +55,7 @@ export async function loadRuntimeConfig(): Promise<RuntimeAppConfig> {
       cognitoUserPoolId: data.cognitoUserPoolId ?? fallback.cognitoUserPoolId,
       cognitoClientId: data.cognitoClientId ?? fallback.cognitoClientId,
       cognitoDomain: data.cognitoDomain ?? fallback.cognitoDomain,
+      googleIdpEnabled: data.googleIdpEnabled ?? fallback.googleIdpEnabled,
       mapboxPublicToken: data.mapboxPublicToken || fallback.mapboxPublicToken,
       useMockData: data.useMockData ?? !data.cognitoClientId,
     };

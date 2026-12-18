@@ -11,6 +11,8 @@ export interface TranslationCatalog {
   signInTitle: string;
   signInSubtitle: string;
   signInWithGoogle: string;
+  signInWithEmail: string;
+  signUpWithEmail: string;
   signInDemo: string;
   signOut: string;
   inviteOnlyNote: string;
@@ -90,6 +92,8 @@ export const TRANSLATIONS: Record<Language, TranslationCatalog> = {
     signInTitle: 'Welcome aboard',
     signInSubtitle: 'Invite-only access to keep winter forecasts fast and free.',
     signInWithGoogle: 'Continue with Google',
+    signInWithEmail: 'Sign in with email',
+    signUpWithEmail: 'First time? Create password (invited)',
     signInDemo: 'Continue in Local Winter Preview',
     signOut: 'Sign out',
     inviteOnlyNote:
@@ -165,6 +169,8 @@ export const TRANSLATIONS: Record<Language, TranslationCatalog> = {
     signInTitle: 'Tervetuloa kyytiin',
     signInSubtitle: 'Kutsuvarainen käyttö pitää keliennusteet nopeina ja kustannukset kurissa.',
     signInWithGoogle: 'Jatka Google-tilillä',
+    signInWithEmail: 'Kirjaudu sähköpostilla',
+    signUpWithEmail: 'Ensimmäistä kertaa? Luo salasana (kutsuttu)',
     signInDemo: 'Jatka paikallisessa talvitestitilassa',
     signOut: 'Kirjaudu ulos',
     inviteOnlyNote:

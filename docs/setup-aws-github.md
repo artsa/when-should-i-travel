@@ -149,3 +149,43 @@ No Route 53 hosted zone is created in the new account (saving \$0.50/month). Ins
      - `Build & CDK Synth`
      - `E2E Smoke (Playwright WebKit)`
    - Enable GitHub **Secret Scanning** & **Push Protection** (Dependabot alerts enabled via `.github/dependabot.yml`).
+
+---
+
+## 6. Troubleshooting Cognito & Google Sign-In
+
+1. **Verify live runtime config (`googleIdpEnabled`):**
+
+   ```bash
+   curl -s https://when-should-i-travel.ajama.io/config.json | jq
+   ```
+
+   If `"googleIdpEnabled": false`, set GitHub Repository Variable `ENABLE_GOOGLE_IDP` to `true` (after verifying SSM parameters below) and re-run **CD — Validate & Deploy to AWS**.
+2. **Verify Google IdP is attached in Cognito (`eu-north-1`):**
+
+   ```bash
+   USER_POOL_ID=$(aws cloudformation describe-stacks --region eu-north-1 \
+     --stack-name WhenShouldITravelAppStack \
+     --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text)
+   CLIENT_ID=$(aws cloudformation describe-stacks --region eu-north-1 \
+     --stack-name WhenShouldITravelAppStack \
+     --query "Stacks[0].Outputs[?OutputKey=='UserPoolClientId'].OutputValue" --output text)
+
+   aws cognito-idp list-identity-providers --region eu-north-1 --user-pool-id "$USER_POOL_ID"
+   aws cognito-idp describe-user-pool-client --region eu-north-1 \
+     --user-pool-id "$USER_POOL_ID" --client-id "$CLIENT_ID" \
+     --query 'UserPoolClient.{SupportedIdentityProviders:SupportedIdentityProviders,CallbackURLs:CallbackURLs}'
+   ```
+
+   `SupportedIdentityProviders` must list `["COGNITO", "Google"]` for the Google button to redirect directly to Google instead of falling back to the Cognito form.
+3. **Verify Google OAuth SSM parameters exist in `eu-north-1`:**
+
+   ```bash
+   aws ssm get-parameters --region eu-north-1 \
+     --names /when-should-i-travel/google-oauth-client-id /when-should-i-travel/google-oauth-client-secret \
+     --query 'Parameters[].Name'
+   ```
+4. **Verify Google Cloud Console Authorized Redirect URI:**
+   Must match `https://<CognitoDomain output>/oauth2/idpresponse` exactly (e.g. `https://when-should-i-travel-959729.auth.eu-north-1.amazoncognito.com/oauth2/idpresponse`).
+5. **First-time Email/Password sign-in (without Google):**
+   Inviting a user adds their email to DynamoDB so Cognito's `PreSignUp` trigger allows them. On first visit, click **"First time? Create password (invited)"** (or **"Sign up"** on Cognito) to pick a password and confirm via the emailed verification code. ("Forgot password" only sends an email after a Cognito password account exists.)
