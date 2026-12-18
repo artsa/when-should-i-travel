@@ -19,7 +19,13 @@ import {
   scoreHazards,
   type UserPreferences,
 } from '@when-should-i-travel/shared';
-import { type AuthSession, isMockModeEnabled } from './auth.js';
+import {
+  type AuthSession,
+  clearStoredSession,
+  isMockModeEnabled,
+  isSessionExpired,
+  refreshAuthSession,
+} from './auth.js';
 import { getRuntimeConfig } from './runtimeConfig.js';
 
 const MOCK_PLACES: GeocodeSuggestion[] = [
@@ -360,18 +366,53 @@ function buildMockPlan(request: PlanTripRequest): PlanTripResponse {
   };
 }
 
-export class ApiClient {
-  private readonly session: AuthSession;
+class UnauthorizedError extends Error {
+  constructor(message = 'Session expired. Please sign in again.') {
+    super(message);
+    this.name = 'UnauthorizedError';
+  }
+}
 
-  constructor(session: AuthSession) {
+export interface ApiClientCallbacks {
+  onSessionRefreshed?: (session: AuthSession) => void;
+  onSessionExpired?: () => void;
+}
+
+export class ApiClient {
+  private session: AuthSession;
+  private readonly callbacks: ApiClientCallbacks;
+
+  constructor(session: AuthSession, callbacks: ApiClientCallbacks = {}) {
     this.session = session;
+    this.callbacks = callbacks;
   }
 
   private get useMock(): boolean {
     return this.session.isMock || isMockModeEnabled();
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  private expireSession(): never {
+    clearStoredSession();
+    this.callbacks.onSessionExpired?.();
+    throw new UnauthorizedError();
+  }
+
+  private async tryRefresh(): Promise<boolean> {
+    const refreshed = await refreshAuthSession(this.session);
+    if (!refreshed) return false;
+    this.session = refreshed;
+    this.callbacks.onSessionRefreshed?.(refreshed);
+    return true;
+  }
+
+  private async request<T>(path: string, init?: RequestInit, allowRetry = true): Promise<T> {
+    if (!this.session.isMock && isSessionExpired(this.session)) {
+      const refreshed = await this.tryRefresh();
+      if (!refreshed) {
+        this.expireSession();
+      }
+    }
+
     const res = await fetch(`${getRuntimeConfig().apiBaseUrl}${path}`, {
       ...init,
       headers: {
@@ -380,8 +421,23 @@ export class ApiClient {
         ...init?.headers,
       },
     });
+
+    if (res.status === 401) {
+      if (allowRetry && !this.session.isMock && (await this.tryRefresh())) {
+        return this.request<T>(path, init, false);
+      }
+      this.expireSession();
+    }
+
     if (!res.ok) {
-      const payload = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      const payload = (await res.json().catch(() => ({}))) as {
+        message?: string;
+        error?: string;
+        code?: string;
+      };
+      if (res.status === 403 && payload.code === 'USER_DISABLED') {
+        this.expireSession();
+      }
       throw new Error(payload.message ?? payload.error ?? `API request failed (${res.status})`);
     }
     if (res.status === 204) return undefined as T;

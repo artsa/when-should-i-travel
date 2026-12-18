@@ -4,6 +4,8 @@ export interface AuthSession {
   accessToken: string;
   email: string;
   isMock: boolean;
+  refreshToken?: string;
+  expiresAt?: number;
 }
 
 const SESSION_KEY = 'wsit_auth_session_v1';
@@ -30,6 +32,26 @@ function decodeJwtPayload(token: string): Record<string, unknown> {
   return JSON.parse(atob(padded)) as Record<string, unknown>;
 }
 
+function extractJwtExpiryMs(token: string, fallbackExpiresInSeconds?: number): number | undefined {
+  try {
+    const payload = decodeJwtPayload(token);
+    if (typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
+      return payload.exp * 1000;
+    }
+  } catch {
+    // Fall back to expires_in
+  }
+  if (typeof fallbackExpiresInSeconds === 'number' && Number.isFinite(fallbackExpiresInSeconds)) {
+    return Date.now() + fallbackExpiresInSeconds * 1000;
+  }
+  return undefined;
+}
+
+export function isSessionExpired(session: AuthSession, skewSeconds = 30): boolean {
+  if (session.isMock || !session.expiresAt) return false;
+  return Date.now() >= session.expiresAt - skewSeconds * 1000;
+}
+
 async function generatePkcePair(): Promise<{ verifier: string; challenge: string }> {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -43,7 +65,13 @@ export function loadStoredSession(): AuthSession | null {
   try {
     const raw = sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as AuthSession;
+    const session = JSON.parse(raw) as AuthSession;
+    // If expired and we cannot refresh it, clear immediately so login screen is shown
+    if (isSessionExpired(session, 0) && !session.refreshToken) {
+      sessionStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    return session;
   } catch {
     return null;
   }
@@ -102,6 +130,74 @@ export async function startCognitoLogin(options: CognitoLoginOptions = {}): Prom
   window.location.assign(`https://${domain}/${endpoint}?${params.toString()}`);
 }
 
+let inFlightRefresh: Promise<AuthSession | null> | null = null;
+
+/**
+ * Exchanges Cognito's `refresh_token` for a fresh `id_token`.
+ * Returns `null` (and clears storage) if the refresh token is missing, expired, or revoked.
+ */
+export async function refreshAuthSession(current: AuthSession): Promise<AuthSession | null> {
+  if (current.isMock) return current;
+  if (!current.refreshToken) {
+    clearStoredSession();
+    return null;
+  }
+
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+
+  const { cognitoDomain: domain, cognitoClientId: clientId } = getRuntimeConfig();
+  if (!domain || !clientId) {
+    clearStoredSession();
+    return null;
+  }
+
+  inFlightRefresh = (async () => {
+    try {
+      const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        refresh_token: current.refreshToken ?? '',
+      });
+
+      const res = await fetch(`https://${domain}/oauth2/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+      });
+
+      if (!res.ok) {
+        clearStoredSession();
+        return null;
+      }
+
+      const tokens = (await res.json()) as {
+        access_token: string;
+        id_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      const bearer = tokens.id_token ?? tokens.access_token;
+      const updated: AuthSession = {
+        accessToken: bearer,
+        email: current.email,
+        isMock: false,
+        refreshToken: tokens.refresh_token ?? current.refreshToken,
+        expiresAt: extractJwtExpiryMs(bearer, tokens.expires_in),
+      };
+      saveStoredSession(updated);
+      return updated;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
+
 /**
  * Exchanges Cognito authorization code for tokens on `/auth/callback`.
  */
@@ -150,7 +246,12 @@ export async function handleOAuthCallbackIfPresent(): Promise<{
     return { session: null, error: 'Authentication failed. Please try signing in again.' };
   }
 
-  const tokens = (await res.json()) as { access_token: string; id_token?: string };
+  const tokens = (await res.json()) as {
+    access_token: string;
+    id_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+  };
   let email = 'invited@ajama.io';
   if (tokens.id_token) {
     try {
@@ -165,10 +266,13 @@ export async function handleOAuthCallbackIfPresent(): Promise<{
 
   // Send Cognito id_token when available so API Gateway's JWT authorizer forwards
   // both `sub` and `email` claims (enabling immediate DynamoDB user-disable checks).
+  const bearer = tokens.id_token ?? tokens.access_token;
   const session: AuthSession = {
-    accessToken: tokens.id_token ?? tokens.access_token,
+    accessToken: bearer,
     email,
     isMock: false,
+    refreshToken: tokens.refresh_token,
+    expiresAt: extractJwtExpiryMs(bearer, tokens.expires_in),
   };
   saveStoredSession(session);
   return { session, error: null };

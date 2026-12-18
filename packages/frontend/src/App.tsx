@@ -49,7 +49,7 @@ import {
   Navigation,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from './components/AddressAutocomplete.js';
 import { DepartureTimeline } from './components/DepartureTimeline.js';
 import { HazardList } from './components/HazardList.js';
@@ -115,13 +115,37 @@ export function App() {
   const mockAllowed = isMockModeEnabled();
   const googleIdpEnabled = isGoogleIdpEnabled();
   const t = useMemo(() => getTranslations(prefs.language), [prefs.language]);
-  const api = useMemo(() => (session ? new ApiClient(session) : null), [session]);
+  const sessionRef = useRef<AuthSession | null>(session);
+  sessionRef.current = session;
+  const sessionExpiredMsgRef = useRef<string>(t.sessionExpiredError);
+  sessionExpiredMsgRef.current = t.sessionExpiredError;
+
+  const sessionKey = session ? `${session.isMock ? 'mock' : 'live'}:${session.email}` : '';
+  const api = useMemo(() => {
+    if (!sessionKey || !sessionRef.current) return null;
+    return new ApiClient(sessionRef.current, {
+      onSessionRefreshed: (updated) => {
+        sessionRef.current = updated;
+        setSession(updated);
+      },
+      onSessionExpired: () => {
+        sessionRef.current = null;
+        setSession(null);
+        setRawPlan(null);
+        setFavorites([]);
+        setAuthError(sessionExpiredMsgRef.current);
+      },
+    });
+  }, [sessionKey]);
 
   // Process Cognito OAuth callback on load
   useEffect(() => {
     handleOAuthCallbackIfPresent()
       .then(({ session: newSession, error }) => {
-        if (newSession) setSession(newSession);
+        if (newSession) {
+          setAuthError(null);
+          setSession(newSession);
+        }
         if (error) setAuthError(error);
       })
       .catch(() => {
@@ -143,7 +167,7 @@ export function App() {
         setFavorites(loadedFavs);
       })
       .catch(() => {
-        // Keep safe defaults if network is temporarily unavailable
+        // Unauthorized errors already clear session and redirect to login via onSessionExpired
       });
   }, [api]);
 

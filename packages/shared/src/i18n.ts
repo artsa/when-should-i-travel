@@ -16,6 +16,7 @@ export interface TranslationCatalog {
   signInDemo: string;
   signOut: string;
   inviteOnlyNote: string;
+  sessionExpiredError: string;
   // Planner form
   originLabel: string;
   originPlaceholder: string;
@@ -103,6 +104,7 @@ export const TRANSLATIONS: Record<Language, TranslationCatalog> = {
     signOut: 'Sign out',
     inviteOnlyNote:
       'Access requires an administrator invite. Contact the host if your email is not listed.',
+    sessionExpiredError: 'Your session has expired. Please sign in again.',
     originLabel: 'Start address',
     originPlaceholder: 'e.g. Helsinki Central, Mannerheimintie 1',
     destinationLabel: 'Destination',
@@ -184,6 +186,7 @@ export const TRANSLATIONS: Record<Language, TranslationCatalog> = {
     signOut: 'Kirjaudu ulos',
     inviteOnlyNote:
       'Kirjautuminen vaatii ylläpitäjän kutsun. Ota yhteyttä ylläpitäjään, jos sähköpostisi puuttuu listalta.',
+    sessionExpiredError: 'Istuntosi on vanhentunut. Kirjaudu sisään uudelleen.',
     originLabel: 'Lähtöosoite',
     originPlaceholder: 'esim. Helsinki, Mannerheimintie 1',
     destinationLabel: 'Määränpää',

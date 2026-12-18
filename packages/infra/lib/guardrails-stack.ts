@@ -20,9 +20,11 @@ export class GuardrailsStack extends cdk.Stack {
       address: props.alertEmail,
     };
 
+    // Omit hardcoded budgetName so CloudFormation assigns a unique physical name
+    // when replacing the budget (e.g. when BUDGET_ALERT_EMAIL changes), preventing
+    // AlreadyExists errors during create-before-delete replacement.
     new budgets.CfnBudget(this, 'MonthlyCostBudget', {
       budget: {
-        budgetName: 'when-should-i-travel-monthly-cost-guardrail',
         budgetType: 'COST',
         timeUnit: 'MONTHLY',
         budgetLimit: {
