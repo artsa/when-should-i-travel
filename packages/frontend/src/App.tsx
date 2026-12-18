@@ -709,15 +709,17 @@ export function App() {
 
                     {/* Route Details & Chronological Hazard Schedule (incl. main-road substitute) */}
                     <Collapse expanded={showRouteDetails}>
-                      <HazardList
-                        t={t}
-                        language={prefs.language}
-                        plan={plan}
-                        slot={activeSlot}
-                        loadingSubstitute={loadingSubstitute}
-                        onFetchMainRoadSubstitute={() => void runPlan(true)}
-                        onReturnToPrimaryRoute={() => void runPlan(false)}
-                      />
+                      {showRouteDetails && (
+                        <HazardList
+                          t={t}
+                          language={prefs.language}
+                          plan={plan}
+                          slot={activeSlot}
+                          loadingSubstitute={loadingSubstitute}
+                          onFetchMainRoadSubstitute={() => void runPlan(true)}
+                          onReturnToPrimaryRoute={() => void runPlan(false)}
+                        />
+                      )}
                     </Collapse>
                   </>
                 )}
