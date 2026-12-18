@@ -58,6 +58,9 @@ jobs:
     environment: production
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
+      VITE_MAPBOX_PUBLIC_TOKEN: ${{ vars.VITE_MAPBOX_PUBLIC_TOKEN || '' }}
+      ENABLE_GOOGLE_IDP: ${{ vars.ENABLE_GOOGLE_IDP || 'false' }}
+      BUDGET_ALERT_EMAIL: ${{ vars.BUDGET_ALERT_EMAIL || 'alerts@ajama.io' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace

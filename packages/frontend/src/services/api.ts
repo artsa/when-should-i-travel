@@ -20,8 +20,7 @@ import {
   type UserPreferences,
 } from '@when-should-i-travel/shared';
 import { type AuthSession, isMockModeEnabled } from './auth.js';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+import { getRuntimeConfig } from './runtimeConfig.js';
 
 const MOCK_PLACES: GeocodeSuggestion[] = [
   {
@@ -373,7 +372,7 @@ export class ApiClient {
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${getRuntimeConfig().apiBaseUrl}${path}`, {
       ...init,
       headers: {
         'Content-Type': 'application/json',

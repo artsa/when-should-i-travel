@@ -9,6 +9,7 @@ import { Camera } from 'lucide-react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { useEffect, useMemo, useRef } from 'react';
+import { getRuntimeConfig } from '../services/runtimeConfig.js';
 import { getTierColorHex } from '../theme/calciteTheme.js';
 
 interface RouteMapProps {
@@ -21,13 +22,13 @@ interface RouteMapProps {
 
 /**
  * Swappable map renderer adapter.
- * Uses Mapbox GL JS when VITE_MAPBOX_PUBLIC_TOKEN is set; gracefully renders a crisp
+ * Uses Mapbox GL JS when a Mapbox public token is set; gracefully renders a crisp
  * Calcite SVG corridor preview in offline mock mode and headless WebKit tests.
  */
 export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMapProps) {
   const colorScheme = useComputedColorScheme('light');
   const isDark = colorScheme === 'dark';
-  const mapboxToken = import.meta.env.VITE_MAPBOX_PUBLIC_TOKEN as string | undefined;
+  const mapboxToken = getRuntimeConfig().mapboxPublicToken;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
 
@@ -103,7 +104,15 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
       map.remove();
       mapRef.current = null;
     };
-  }, [cameras, isDark, onSelectCamera, plan.route.coordinates, segments, shouldRenderMapbox]);
+  }, [
+    cameras,
+    isDark,
+    mapboxToken,
+    onSelectCamera,
+    plan.route.coordinates,
+    segments,
+    shouldRenderMapbox,
+  ]);
 
   // Precompute normalized SVG projection for offline / zero-token fallback
   const svgProjection = useMemo(() => {

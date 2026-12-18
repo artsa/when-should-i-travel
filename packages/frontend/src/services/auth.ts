@@ -1,3 +1,5 @@
+import { getRuntimeConfig } from './runtimeConfig.js';
+
 export interface AuthSession {
   accessToken: string;
   email: string;
@@ -8,11 +10,7 @@ const SESSION_KEY = 'wsit_auth_session_v1';
 const PKCE_VERIFIER_KEY = 'wsit_pkce_verifier';
 
 export function isMockModeEnabled(): boolean {
-  const raw = import.meta.env.VITE_USE_MOCK_DATA;
-  // Default to mock preview mode when Cognito is not yet configured locally
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  return !import.meta.env.VITE_COGNITO_CLIENT_ID;
+  return getRuntimeConfig().useMockData;
 }
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -63,8 +61,7 @@ export function createDemoSession(): AuthSession {
  * (optionally jumping directly into Google Sign-In).
  */
 export async function startCognitoLogin(provider?: 'Google'): Promise<void> {
-  const domain = import.meta.env.VITE_COGNITO_DOMAIN;
-  const clientId = import.meta.env.VITE_COGNITO_CLIENT_ID;
+  const { cognitoDomain: domain, cognitoClientId: clientId } = getRuntimeConfig();
   if (!domain || !clientId) {
     throw new Error('Cognito environment variables are not configured.');
   }
@@ -108,8 +105,7 @@ export async function handleOAuthCallbackIfPresent(): Promise<{
 
   const code = params.get('code');
   const verifier = sessionStorage.getItem(PKCE_VERIFIER_KEY);
-  const domain = import.meta.env.VITE_COGNITO_DOMAIN;
-  const clientId = import.meta.env.VITE_COGNITO_CLIENT_ID;
+  const { cognitoDomain: domain, cognitoClientId: clientId } = getRuntimeConfig();
 
   if (!code || !verifier || !domain || !clientId) {
     window.history.replaceState({}, '', '/');

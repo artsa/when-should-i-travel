@@ -1,5 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { Match, Template } from 'aws-cdk-lib/assertions';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { describe, expect, it } from 'vitest';
 import { AppStack } from '../lib/app-stack.js';
@@ -7,19 +7,48 @@ import { CertStack } from '../lib/cert-stack.js';
 import { GuardrailsStack } from '../lib/guardrails-stack.js';
 
 describe('AWS CDK serverless stacks', () => {
-  it('provisions Node.js 26 Lambdas, /api/v1 routes, throttling, and passes cdk-nag v3', () => {
+  it('provisions Node.js 26 app Lambdas, /api/v1 routes, custom domain CloudFront, S3 deployment, and passes cdk-nag v3', () => {
     const app = new cdk.App();
+    const certStack = new CertStack(app, 'TestCertStackForApp', {
+      env: { account: '111111111111', region: 'us-east-1' },
+      crossRegionReferences: true,
+      domainName: 'when-should-i-travel.ajama.io',
+    });
+
     const stack = new AppStack(app, 'TestAppStack', {
       env: { account: '111111111111', region: 'eu-north-1' },
+      crossRegionReferences: true,
       domainName: 'when-should-i-travel.ajama.io',
+      certificate: certStack.certificate,
       backendDistPath: '/nonexistent-inline-fallback',
+      frontendDistPath: '/nonexistent-frontend-fallback',
     });
 
     const template = Template.fromStack(stack);
 
-    // Every Lambda function runs on Node.js 26
-    template.allResourcesProperties('AWS::Lambda::Function', {
-      Runtime: 'nodejs26.x',
+    // Every application Lambda function (excluding CDK-internal deployment helpers) runs on Node.js 26
+    const lambdaResources = template.findResources('AWS::Lambda::Function');
+    const appLambdas = Object.entries(lambdaResources).filter(([logicalId]) =>
+      /^(PreSignUp|PlanTrip|Geocode|UserData)Function/.test(logicalId),
+    );
+    expect(appLambdas).toHaveLength(4);
+    for (const [, resource] of appLambdas) {
+      expect(resource.Properties.Runtime).toBe('nodejs26.x');
+    }
+
+    // CloudFront distribution binds custom domain when-should-i-travel.ajama.io with TLS 1.2+
+    template.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: {
+        Aliases: ['when-should-i-travel.ajama.io'],
+        ViewerCertificate: Match.objectLike({
+          MinimumProtocolVersion: 'TLSv1.2_2021',
+        }),
+      },
+    });
+
+    // BucketDeployment custom resource uploads frontend + runtime config.json and invalidates CloudFront
+    template.hasResourceProperties('Custom::CDKBucketDeployment', {
+      DistributionPaths: ['/*'],
     });
 
     // Versioned API routes exist under /api/v1/*

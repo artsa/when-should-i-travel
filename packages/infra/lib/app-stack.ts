@@ -13,14 +13,18 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 export interface AppStackProps extends cdk.StackProps {
   domainName: string;
+  certificate?: acm.ICertificate;
   certificateArn?: string;
   enableGoogleIdp?: boolean;
+  mapboxPublicToken?: string;
   backendDistPath?: string;
+  frontendDistPath?: string;
 }
 
 export class AppStack extends cdk.Stack {
@@ -35,6 +39,10 @@ export class AppStack extends cdk.Stack {
     const backendDistDir =
       props.backendDistPath ?? path.resolve(import.meta.dirname, '../../backend/dist/handlers');
     const hasBuiltHandlers = fs.existsSync(backendDistDir);
+
+    const frontendDistDir =
+      props.frontendDistPath ?? path.resolve(import.meta.dirname, '../../frontend/dist');
+    const hasBuiltFrontend = fs.existsSync(frontendDistDir);
 
     const createHandlerCode = (handlerFile: string): lambda.Code => {
       if (hasBuiltHandlers) {
@@ -108,11 +116,12 @@ export class AppStack extends cdk.Stack {
       }),
     );
 
-    this.userPool.addDomain('CognitoDomain', {
+    const userPoolDomain = this.userPool.addDomain('CognitoDomain', {
       cognitoDomain: {
         domainPrefix: `when-should-i-travel-${this.account.slice(-6)}`,
       },
     });
+    const cognitoDomainHost = `${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`;
 
     const supportedProviders: cognito.UserPoolClientIdentityProvider[] = [
       cognito.UserPoolClientIdentityProvider.COGNITO,
@@ -139,7 +148,6 @@ export class AppStack extends cdk.Stack {
         },
       });
       supportedProviders.push(cognito.UserPoolClientIdentityProvider.GOOGLE);
-      // Ensure client waits for provider creation
       this.node.addDependency(googleProvider);
     }
 
@@ -281,7 +289,7 @@ export class AppStack extends cdk.Stack {
       integration: userDataIntegration,
     });
 
-    // 6. Private S3 Static Hosting + CloudFront (OAC, HTTPS, /api/v1/* origin)
+    // 6. Private S3 Static Hosting + CloudFront (OAC, HTTPS, custom domain, /api/v1/* origin)
     const siteBucket = new s3.Bucket(this, 'FrontendBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
@@ -291,16 +299,18 @@ export class AppStack extends cdk.Stack {
     });
 
     const apiDomain = `${this.httpApi.apiId}.execute-api.${this.region}.amazonaws.com`;
-    const certificate = props.certificateArn
-      ? acm.Certificate.fromCertificateArn(this, 'ImportedCert', props.certificateArn)
-      : undefined;
+    const resolvedCert =
+      props.certificate ??
+      (props.certificateArn
+        ? acm.Certificate.fromCertificateArn(this, 'ImportedCert', props.certificateArn)
+        : undefined);
 
     this.distribution = new cloudfront.Distribution(this, 'SiteDistribution', {
       defaultRootObject: 'index.html',
-      ...(certificate
+      ...(resolvedCert
         ? {
             domainNames: [props.domainName],
-            certificate,
+            certificate: resolvedCert,
             minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
           }
         : {}),
@@ -310,6 +320,11 @@ export class AppStack extends cdk.Stack {
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
       },
       additionalBehaviors: {
+        '/config.json': {
+          origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        },
         '/api/v1/*': {
           origin: new origins.HttpOrigin(apiDomain),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
@@ -334,6 +349,29 @@ export class AppStack extends cdk.Stack {
       ],
     });
 
+    // 7. Upload built frontend SPA + runtime /config.json to S3 and invalidate CloudFront
+    const runtimeConfigSource = s3deploy.Source.jsonData('config.json', {
+      apiBaseUrl: '/api/v1',
+      cognitoUserPoolId: this.userPool.userPoolId,
+      cognitoClientId: userPoolClient.userPoolClientId,
+      cognitoDomain: cognitoDomainHost,
+      mapboxPublicToken: props.mapboxPublicToken ?? '',
+      useMockData: false,
+    });
+
+    const deploymentSources: s3deploy.ISource[] = [runtimeConfigSource];
+    if (hasBuiltFrontend) {
+      deploymentSources.unshift(s3deploy.Source.asset(frontendDistDir));
+    }
+
+    new s3deploy.BucketDeployment(this, 'DeployFrontendSite', {
+      sources: deploymentSources,
+      destinationBucket: siteBucket,
+      distribution: this.distribution,
+      distributionPaths: ['/*'],
+      prune: hasBuiltFrontend,
+    });
+
     // Documented cdk-nag v3 acknowledgments for deliberate minimal-cost serverless trade-offs (<=20 MAUs)
     cdk.Validations.of(this).acknowledge(
       {
@@ -344,7 +382,12 @@ export class AppStack extends cdk.Stack {
       {
         id: 'AwsSolutions-IAM5',
         reason:
-          'Scoped wildcard only on Cognito userpool ARN in same account to break circular dependency between UserPool and PreSignUp trigger.',
+          'Scoped wildcard only on Cognito userpool ARN (to break circular dependency) and CDK-managed S3 BucketDeployment / CrossRegionExport helper roles.',
+      },
+      {
+        id: 'AwsSolutions-L1',
+        reason:
+          'All four application Lambdas run on Node.js 26 (nodejs26.x); any older runtime belongs strictly to CDK internal deployment custom resources (BucketDeployment / CrossRegionExportReader).',
       },
       {
         id: 'AwsSolutions-S1',
@@ -368,8 +411,7 @@ export class AppStack extends cdk.Stack {
       },
       {
         id: 'AwsSolutions-CFR4',
-        reason:
-          'TLS 1.2+ enforced when custom domain ACM certificate is supplied; fallback default CloudFront domain used prior to cert ARN.',
+        reason: 'TLS 1.2+ enforced when custom domain ACM certificate is attached.',
       },
       {
         id: 'AwsSolutions-COG2',
@@ -393,6 +435,9 @@ export class AppStack extends cdk.Stack {
       },
     );
 
+    new cdk.CfnOutput(this, 'SiteUrl', {
+      value: `https://${props.domainName}`,
+    });
     new cdk.CfnOutput(this, 'CloudFrontDomainName', {
       value: this.distribution.distributionDomainName,
       description:
@@ -401,6 +446,7 @@ export class AppStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'FrontendBucketName', { value: siteBucket.bucketName });
     new cdk.CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
     new cdk.CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId });
+    new cdk.CfnOutput(this, 'CognitoDomain', { value: cognitoDomainHost });
     new cdk.CfnOutput(this, 'HttpApiUrl', { value: this.httpApi.apiEndpoint });
   }
 }
