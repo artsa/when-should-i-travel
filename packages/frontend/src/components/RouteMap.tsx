@@ -18,7 +18,7 @@ import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { getRuntimeConfig } from '../services/runtimeConfig.js';
-import { getTierColorHex } from '../theme/calciteTheme.js';
+import { getScoreColorHex } from '../theme/calciteTheme.js';
 
 interface RouteMapProps {
   t: TranslationCatalog;
@@ -29,6 +29,12 @@ interface RouteMapProps {
 }
 
 const MAP_HEIGHT = 'clamp(420px, 60vh, 680px)';
+
+// Geographic bounding box covering mainland Finland + Åland with comfortable margin
+const FINLAND_MAX_BOUNDS: [[number, number], [number, number]] = [
+  [18.5, 59.0], // Southwest (south of Åland / Hanko)
+  [32.5, 70.5], // Northeast (north of Utsjoki / eastern border)
+];
 
 /**
  * Distinguishes trackpad two-finger pan gestures from mouse wheel zooming.
@@ -97,6 +103,8 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
       style: isDark ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/light-v11',
       center: first,
       zoom: 6.5,
+      minZoom: 4.5,
+      maxBounds: FINLAND_MAX_BOUNDS,
       pitch: 0,
       maxPitch: 0,
       dragRotate: false,
@@ -146,7 +154,7 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
           source: sourceId,
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: {
-            'line-color': getTierColorHex(seg.tier, isDark),
+            'line-color': getScoreColorHex(seg.score, isDark),
             'line-width': seg.hasRoadConditionData ? 6 : 4,
             ...(seg.hasRoadConditionData ? {} : { 'line-dasharray': [2, 2] }),
           },
@@ -236,6 +244,10 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
     return { project, viewW, viewH };
   }, [plan.route.coordinates]);
 
+  const spectrumGradient = isDark
+    ? 'linear-gradient(90deg, #F05252 0%, #FD7B41 35%, #F5C542 65%, #9AD63E 82%, #34D399 100%)'
+    : 'linear-gradient(90deg, #C92A2A 0%, #FD7B41 35%, #D99B16 65%, #74B224 82%, #1C964A 100%)';
+
   return (
     <Card p="sm">
       <Group justify="space-between" mb="xs" wrap="wrap" gap="xs">
@@ -267,12 +279,12 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
               touchAction: 'none',
             }}
           />
-          <Tooltip label={t.routeDetailsTitle} withArrow>
+          <Tooltip label={t.fitRouteLabel} withArrow>
             <ActionIcon
               variant="default"
               size="md"
               radius="md"
-              aria-label="Fit route to view"
+              aria-label={t.fitRouteLabel}
               onClick={() => {
                 if (mapRef.current) fitRouteBounds(mapRef.current, true);
               }}
@@ -315,7 +327,7 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
                     key={`${seg.fromIndex}-${seg.toIndex}-${seg.fromKm}`}
                     points={pts}
                     fill="none"
-                    stroke={getTierColorHex(seg.tier, isDark)}
+                    stroke={getScoreColorHex(seg.score, isDark)}
                     strokeWidth={seg.hasRoadConditionData ? 6 : 4}
                     strokeDasharray={seg.hasRoadConditionData ? undefined : '8 6'}
                     strokeLinecap="round"
@@ -369,6 +381,68 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
           )}
         </div>
       )}
+
+      {/* Map Legend: line style (road data coverage) + continuous 0–100 safety score spectrum */}
+      <Group justify="space-between" align="center" mt="xs" gap="md" wrap="wrap">
+        <Group gap="md" wrap="wrap">
+          <Group gap={6} wrap="nowrap">
+            <svg width={26} height={10} aria-hidden="true">
+              <line
+                x1={0}
+                y1={5}
+                x2={26}
+                y2={5}
+                stroke={isDark ? '#D1D5DB' : '#3C4044'}
+                strokeWidth={3}
+                strokeLinecap="round"
+              />
+            </svg>
+            <Text size="xs" c="dimmed">
+              {t.legendSolidLine}
+            </Text>
+          </Group>
+
+          <Group gap={6} wrap="nowrap">
+            <svg width={26} height={10} aria-hidden="true">
+              <line
+                x1={0}
+                y1={5}
+                x2={26}
+                y2={5}
+                stroke={isDark ? '#D1D5DB' : '#3C4044'}
+                strokeWidth={3}
+                strokeDasharray="5 4"
+                strokeLinecap="round"
+              />
+            </svg>
+            <Text size="xs" c="dimmed">
+              {t.legendDashedLine}
+            </Text>
+          </Group>
+        </Group>
+
+        <Group gap={6} wrap="nowrap">
+          <Text size="xs" c="dimmed">
+            {t.legendScoreLabel}
+          </Text>
+          <Text size="xs" c="dimmed" className="tabular-nums">
+            0
+          </Text>
+          <div
+            role="img"
+            aria-label="0 to 100 safety score color scale from red to green"
+            style={{
+              width: 96,
+              height: 8,
+              borderRadius: 999,
+              background: spectrumGradient,
+            }}
+          />
+          <Text size="xs" c="dimmed" className="tabular-nums">
+            100
+          </Text>
+        </Group>
+      </Group>
     </Card>
   );
 }

@@ -74,6 +74,11 @@ export interface TranslationCatalog {
   noHazardsForSlot: string;
   cameraPreviewLabel: string;
   cameraCapturedAt: string;
+  // Map legend
+  legendSolidLine: string;
+  legendDashedLine: string;
+  legendScoreLabel: string;
+  fitRouteLabel: string;
   // Attribution & Disclaimer
   disclaimer: string;
   attribution: string;
@@ -152,6 +157,10 @@ export const TRANSLATIONS: Record<Language, TranslationCatalog> = {
     noHazardsForSlot: 'No major hazards detected for this departure slot.',
     cameraPreviewLabel: 'Road weather camera',
     cameraCapturedAt: 'Captured',
+    legendSolidLine: 'Road condition data available',
+    legendDashedLine: 'No road data (weather & light only)',
+    legendScoreLabel: 'Segment safety',
+    fitRouteLabel: 'Fit route to view',
     disclaimer:
       'Forecasts and safety scores are advisory only. Always adapt speed and driving to actual road conditions.',
     attribution:
@@ -229,6 +238,10 @@ export const TRANSLATIONS: Record<Language, TranslationCatalog> = {
     noHazardsForSlot: 'Tälle lähtöajalle ei havaittu merkittäviä riskejä.',
     cameraPreviewLabel: 'Kelikamera',
     cameraCapturedAt: 'Otettu',
+    legendSolidLine: 'Tiesäädata saatavilla',
+    legendDashedLine: 'Ei tiesäädataa (vain sää ja valo)',
+    legendScoreLabel: 'Osuuden turvallisuus',
+    fitRouteLabel: 'Sovita reitti näkymään',
     disclaimer:
       'Ennusteet ja turvallisuuspisteet ovat suuntaa-antavia. Sovita ajonopeus aina vallitsevaan keliin.',
     attribution:

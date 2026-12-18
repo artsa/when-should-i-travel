@@ -59,16 +59,64 @@ export const CALCITE_THEME = createTheme({
   },
 });
 
+type RgbTuple = [number, number, number];
+
+const SCORE_STOPS_LIGHT: Array<{ score: number; rgb: RgbTuple }> = [
+  { score: 0, rgb: [201, 42, 42] }, // Red (#C92A2A)
+  { score: 35, rgb: [253, 123, 65] }, // Calcite Ember (#FD7B41)
+  { score: 65, rgb: [217, 155, 22] }, // Amber (#D99B16)
+  { score: 82, rgb: [116, 178, 36] }, // Yellow-green (#74B224)
+  { score: 100, rgb: [28, 150, 74] }, // Green (#1C964A)
+];
+
+const SCORE_STOPS_DARK: Array<{ score: number; rgb: RgbTuple }> = [
+  { score: 0, rgb: [240, 82, 82] }, // Red (#F05252)
+  { score: 35, rgb: [253, 123, 65] }, // Calcite Ember (#FD7B41)
+  { score: 65, rgb: [245, 197, 66] }, // Amber (#F5C542)
+  { score: 82, rgb: [154, 214, 62] }, // Yellow-green (#9AD63E)
+  { score: 100, rgb: [52, 211, 153] }, // Green (#34D399)
+];
+
+function toHexChannel(value: number): string {
+  return Math.round(Math.min(255, Math.max(0, value)))
+    .toString(16)
+    .padStart(2, '0');
+}
+
+/**
+ * Maps a continuous 0–100 safety score to a smooth red → orange → amber → green spectrum.
+ */
+export function getScoreColorHex(score: number, isDark: boolean): string {
+  const clamped = Math.max(0, Math.min(100, score));
+  const stops = isDark ? SCORE_STOPS_DARK : SCORE_STOPS_LIGHT;
+
+  for (let i = 1; i < stops.length; i++) {
+    const prev = stops[i - 1];
+    const next = stops[i];
+    if (!prev || !next) continue;
+    if (clamped <= next.score) {
+      const ratio = (clamped - prev.score) / Math.max(1, next.score - prev.score);
+      const r = prev.rgb[0] + (next.rgb[0] - prev.rgb[0]) * ratio;
+      const g = prev.rgb[1] + (next.rgb[1] - prev.rgb[1]) * ratio;
+      const b = prev.rgb[2] + (next.rgb[2] - prev.rgb[2]) * ratio;
+      return `#${toHexChannel(r)}${toHexChannel(g)}${toHexChannel(b)}`;
+    }
+  }
+
+  const last = stops[stops.length - 1]?.rgb ?? [28, 150, 74];
+  return `#${toHexChannel(last[0])}${toHexChannel(last[1])}${toHexChannel(last[2])}`;
+}
+
 export function getTierColorHex(tier: SafetyTier, isDark: boolean): string {
   switch (tier) {
     case 'good':
-      return isDark ? '#4CAF82' : '#2E7D5B';
+      return getScoreColorHex(92, isDark);
     case 'moderate':
-      return isDark ? '#EDBF9B' : '#D9822B';
+      return getScoreColorHex(65, isDark);
     case 'poor':
-      return '#FD7B41';
+      return getScoreColorHex(35, isDark);
     case 'severe':
-      return isDark ? '#E85D4A' : '#C43B2B';
+      return getScoreColorHex(10, isDark);
   }
 }
 
