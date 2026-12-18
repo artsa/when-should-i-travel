@@ -31,7 +31,7 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
 
-  const shouldRenderMapbox = Boolean(mapboxToken && !mapboxToken.includes('your_restricted'));
+  const shouldRenderMapbox = Boolean(mapboxToken && !mapboxToken.includes('your_'));
 
   useEffect(() => {
     if (!shouldRenderMapbox || !containerRef.current || !mapboxToken) return;

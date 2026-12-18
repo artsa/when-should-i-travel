@@ -54,7 +54,7 @@ This guide covers the one-time setup required for the dedicated AWS account, cro
    - Copy the role ARN (`arn:aws:iam::<ACCOUNT_ID>:role/github-actions-when-should-i-travel-deploy`).
 
 3. **Store Secrets in SSM Parameter Store (`eu-north-1`, `SecureString` — \$0/mo):**
-   - `/when-should-i-travel/mapbox-secret-token` — Mapbox server token (Directions + Search/Geocoding scopes only)
+   - `/when-should-i-travel/mapbox-secret-token` — Your Mapbox **Default public token (`pk.*`)** works here directly with **no credit card required** (Directions v5 & Geocoding v6 use `pk.*` tokens, not `sk.*` tokens). You only need a second `pk.*` token if you later add browser URL restrictions to your frontend token, because Lambda server-to-server requests do not send a `Referer` header and would get `403` against a URL-restricted token.
    - `/when-should-i-travel/google-oauth-client-id` — Google OAuth 2.0 Web Client ID
    - `/when-should-i-travel/google-oauth-client-secret` — Google OAuth 2.0 Web Client Secret
 
