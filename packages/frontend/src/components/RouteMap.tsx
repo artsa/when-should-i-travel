@@ -1,14 +1,22 @@
-import { Badge, Card, Group, Text, useComputedColorScheme } from '@mantine/core';
+import {
+  ActionIcon,
+  Badge,
+  Card,
+  Group,
+  Text,
+  Tooltip,
+  useComputedColorScheme,
+} from '@mantine/core';
 import type {
   CameraSnapshot,
   PlanTripResponse,
   RouteSegmentRisk,
   TranslationCatalog,
 } from '@when-should-i-travel/shared';
-import { Camera } from 'lucide-react';
+import { Camera, Maximize2 } from 'lucide-react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { getRuntimeConfig } from '../services/runtimeConfig.js';
 import { getTierColorHex } from '../theme/calciteTheme.js';
 
@@ -20,10 +28,37 @@ interface RouteMapProps {
   onSelectCamera?: (camera: CameraSnapshot) => void;
 }
 
+const MAP_HEIGHT = 'clamp(420px, 60vh, 680px)';
+
+/**
+ * Distinguishes trackpad two-finger pan gestures from mouse wheel zooming.
+ * - Trackpad pinch emits `wheel` with `ctrlKey` / `metaKey` (handled by Mapbox zoom).
+ * - Mouse wheel emits line/page deltas (`deltaMode !== 0`) or discrete large `deltaY` steps.
+ * - Trackpad two-finger swipe emits pixel deltas with horizontal movement or small `deltaY`.
+ */
+function isTrackpadPanEvent(event: WheelEvent): boolean {
+  if (event.ctrlKey || event.metaKey) return false;
+  if (event.deltaMode !== 0) return false;
+  return event.deltaX !== 0 || (event.deltaY !== 0 && Math.abs(event.deltaY) < 40);
+}
+
+function createEndpointMarker(color: string, label: string): HTMLDivElement {
+  const el = document.createElement('div');
+  el.setAttribute('aria-label', label);
+  el.title = label;
+  el.style.width = '14px';
+  el.style.height = '14px';
+  el.style.borderRadius = '50%';
+  el.style.background = color;
+  el.style.border = '2.5px solid #FFFFFF';
+  el.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.35)';
+  return el;
+}
+
 /**
  * Swappable map renderer adapter.
- * Uses Mapbox GL JS when a Mapbox public token is set; gracefully renders a crisp
- * Calcite SVG corridor preview in offline mock mode and headless WebKit tests.
+ * Uses Mapbox GL JS when a Mapbox public token is set; gracefully renders a crisp,
+ * aspect-accurate Calcite SVG corridor preview in offline mock mode and headless WebKit tests.
  */
 export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMapProps) {
   const colorScheme = useComputedColorScheme('light');
@@ -34,27 +69,63 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
 
   const shouldRenderMapbox = Boolean(mapboxToken && !mapboxToken.includes('your_'));
 
+  const fitRouteBounds = useCallback(
+    (map: mapboxgl.Map, animate: boolean) => {
+      const bounds = new mapboxgl.LngLatBounds();
+      for (const c of plan.route.coordinates) bounds.extend(c);
+      if (!bounds.isEmpty()) {
+        map.fitBounds(bounds, {
+          padding: { top: 48, bottom: 48, left: 48, right: 56 },
+          duration: animate ? 350 : 0,
+          maxZoom: 13,
+        });
+      }
+    },
+    [plan.route.coordinates],
+  );
+
   useEffect(() => {
-    if (!shouldRenderMapbox || !containerRef.current || !mapboxToken) return;
+    const container = containerRef.current;
+    if (!shouldRenderMapbox || !container || !mapboxToken) return;
 
     mapboxgl.accessToken = mapboxToken;
     const coords = plan.route.coordinates;
     const first = coords[0] ?? [24.9384, 60.1699];
 
     const map = new mapboxgl.Map({
-      container: containerRef.current,
+      container,
       style: isDark ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/light-v11',
       center: first,
       zoom: 6.5,
+      pitch: 0,
+      maxPitch: 0,
+      dragRotate: false,
+      dragPan: true,
+      scrollZoom: true,
+      touchZoomRotate: true,
     });
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
     mapRef.current = map;
 
+    // Intercept trackpad two-finger swipes to pan instead of zooming, while keeping
+    // trackpad pinch (ctrlKey) and mouse scroll wheel as zoom.
+    const handleWheel = (event: WheelEvent) => {
+      if (!isTrackpadPanEvent(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      map.panBy([event.deltaX, event.deltaY], { duration: 0 });
+    };
+    container.addEventListener('wheel', handleWheel, { passive: false, capture: true });
+
+    // Keep Mapbox canvas crisp across viewport/orientation changes (iPhone/iPad/MacBook)
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(container);
+
     map.on('load', () => {
-      const bounds = new mapboxgl.LngLatBounds();
-      for (const c of coords) bounds.extend(c);
-      if (!bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: 44, duration: 400 });
-      }
+      fitRouteBounds(map, false);
 
       segments.forEach((seg, idx) => {
         const sourceId = `seg-${idx}`;
@@ -82,6 +153,13 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
         });
       });
 
+      new mapboxgl.Marker({ element: createEndpointMarker('#3C4044', plan.origin.label) })
+        .setLngLat([plan.origin.lon, plan.origin.lat])
+        .addTo(map);
+      new mapboxgl.Marker({ element: createEndpointMarker('#FD7B41', plan.destination.label) })
+        .setLngLat([plan.destination.lon, plan.destination.lat])
+        .addTo(map);
+
       for (const cam of cameras) {
         const markerEl = document.createElement('button');
         markerEl.type = 'button';
@@ -101,20 +179,29 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
     });
 
     return () => {
+      resizeObserver.disconnect();
+      container.removeEventListener('wheel', handleWheel, { capture: true });
       map.remove();
       mapRef.current = null;
     };
   }, [
     cameras,
+    fitRouteBounds,
     isDark,
     mapboxToken,
     onSelectCamera,
+    plan.destination.label,
+    plan.destination.lat,
+    plan.destination.lon,
+    plan.origin.label,
+    plan.origin.lat,
+    plan.origin.lon,
     plan.route.coordinates,
     segments,
     shouldRenderMapbox,
   ]);
 
-  // Precompute normalized SVG projection for offline / zero-token fallback
+  // Aspect-accurate Mercator-approximated SVG projection (scaled by cos(lat) for Finland)
   const svgProjection = useMemo(() => {
     const coords = plan.route.coordinates;
     if (coords.length === 0) return null;
@@ -128,19 +215,25 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
       if (lat < minLat) minLat = lat;
       if (lat > maxLat) maxLat = lat;
     }
-    const padLon = Math.max(0.15, (maxLon - minLon) * 0.18);
-    const padLat = Math.max(0.12, (maxLat - minLat) * 0.18);
-    minLon -= padLon;
-    maxLon += padLon;
-    minLat -= padLat;
-    maxLat += padLat;
+
+    const meanLatRad = (((minLat + maxLat) / 2) * Math.PI) / 180;
+    const lonScale = Math.max(0.25, Math.cos(meanLatRad));
+    const spanX = Math.max(0.05, (maxLon - minLon) * lonScale);
+    const spanY = Math.max(0.05, maxLat - minLat);
+
+    const viewW = 600;
+    const viewH = 480;
+    const pad = 40;
+    const scale = Math.min((viewW - pad * 2) / spanX, (viewH - pad * 2) / spanY);
+    const offsetX = (viewW - spanX * scale) / 2;
+    const offsetY = (viewH - spanY * scale) / 2;
 
     const project = (lon: number, lat: number): [number, number] => {
-      const x = ((lon - minLon) / Math.max(0.001, maxLon - minLon)) * 560 + 20;
-      const y = (1 - (lat - minLat) / Math.max(0.001, maxLat - minLat)) * 240 + 20;
+      const x = offsetX + (lon - minLon) * lonScale * scale;
+      const y = offsetY + (maxLat - lat) * scale;
       return [x, y];
     };
-    return { project };
+    return { project, viewW, viewH };
   }, [plan.route.coordinates]);
 
   return (
@@ -163,15 +256,42 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
       </Group>
 
       {shouldRenderMapbox ? (
-        <div
-          ref={containerRef}
-          style={{ width: '100%', height: 280, borderRadius: 12, overflow: 'hidden' }}
-        />
+        <div style={{ position: 'relative', width: '100%', height: MAP_HEIGHT }}>
+          <div
+            ref={containerRef}
+            style={{
+              width: '100%',
+              height: '100%',
+              borderRadius: 12,
+              overflow: 'hidden',
+              touchAction: 'none',
+            }}
+          />
+          <Tooltip label={t.routeDetailsTitle} withArrow>
+            <ActionIcon
+              variant="default"
+              size="md"
+              radius="md"
+              aria-label="Fit route to view"
+              onClick={() => {
+                if (mapRef.current) fitRouteBounds(mapRef.current, true);
+              }}
+              style={{
+                position: 'absolute',
+                top: 84,
+                right: 10,
+                boxShadow: '0 1px 4px rgba(0, 0, 0, 0.25)',
+              }}
+            >
+              <Maximize2 size={15} />
+            </ActionIcon>
+          </Tooltip>
+        </div>
       ) : (
         <div
           style={{
             width: '100%',
-            height: 280,
+            height: MAP_HEIGHT,
             borderRadius: 12,
             background: isDark ? '#24272B' : '#ECEAE8',
             position: 'relative',
@@ -180,7 +300,8 @@ export function RouteMap({ t, plan, segments, cameras, onSelectCamera }: RouteMa
         >
           {svgProjection && (
             <svg
-              viewBox="0 0 600 280"
+              viewBox={`0 0 ${svgProjection.viewW} ${svgProjection.viewH}`}
+              preserveAspectRatio="xMidYMid meet"
               style={{ width: '100%', height: '100%' }}
               role="img"
               aria-label={`${plan.origin.label} to ${plan.destination.label}`}
