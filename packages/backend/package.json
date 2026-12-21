@@ -9,10 +9,10 @@
     "dev": "node src/devServer.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1192.0",
-    "@aws-sdk/client-dynamodb": "^3.1192.0",
-    "@aws-sdk/client-ssm": "^3.1192.0",
-    "@aws-sdk/lib-dynamodb": "^3.1192.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1193.0",
+    "@aws-sdk/client-dynamodb": "^3.1193.0",
+    "@aws-sdk/client-ssm": "^3.1193.0",
+    "@aws-sdk/lib-dynamodb": "^3.1193.0",
     "@when-should-i-travel/shared": "workspace:*",
     "zod": "^4.6.7"
   },
